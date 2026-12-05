@@ -20,7 +20,7 @@ GUIDELINES:
 class GeminiGenerator:
     """Client for generating grounded answers strictly using Google Gemini API."""
 
-    def __init__(self, api_key: str, model: str = "gemini-3.5-flash", provider: str = "gemini"):
+    def __init__(self, api_key: str, model: str = "gemini-3-flash-preview", provider: str = "gemini"):
         self.api_key = (api_key or "").strip()
         self.model = model
         self.provider = (provider or "gemini").strip().lower()
@@ -128,9 +128,15 @@ GROUNDED ANSWER (with citations):"""
             "model": self.model
         })
 
-        # Candidate models to try in sequence if primary model encounters 429 (quota exhausted) or 404
+        # Candidate models to try in sequence if primary model encounters 429, 404, 503, or timeouts
         candidate_models = [self.model]
-        for fallback in ["gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]:
+        for fallback in [
+            "gemini-3-flash-preview",
+            "gemini-3.5-flash-lite",
+            "gemini-flash-lite-latest",
+            "gemini-3.1-flash-lite",
+            "gemini-flash-latest",
+        ]:
             if fallback not in candidate_models:
                 candidate_models.append(fallback)
 
@@ -146,7 +152,11 @@ GROUNDED ANSWER (with citations):"""
                     response = client.models.generate_content(
                         model=candidate,
                         contents=prompt,
-                        config={"system_instruction": GROUNDED_SYSTEM_INSTRUCTION}
+                        config={
+                            "system_instruction": GROUNDED_SYSTEM_INSTRUCTION,
+                            "temperature": 0.2,
+                            "automatic_function_calling": {"disable": True},
+                        }
                     )
                     answer_text = response.text
                 # 2. Legacy google.generativeai SDK (only if using configured primary model)

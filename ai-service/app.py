@@ -1,5 +1,10 @@
 import logging
 import time
+import warnings
+
+warnings.filterwarnings("ignore", message=".*Core Pydantic V1 functionality.*")
+warnings.filterwarnings("ignore", message=".*Failed to obtain server version.*")
+# ruff: noqa: E402
 
 from config import config
 from evaluation.ragas_eval import RagasEvaluator
@@ -61,11 +66,29 @@ context_optimizer = ContextOptimizer(min_score_threshold=0.25)
 evidence_checker = EvidenceChecker(threshold=config.EVIDENCE_CONFIDENCE_THRESHOLD)
 evaluator = RagasEvaluator()
 
-# In-memory dynamic domain registry (syncs with Qdrant payloads)
+# In-memory dynamic domain registry (syncs with Qdrant / fallback store)
 dynamic_domains_registry = {"rag": "RAG Fundamentals & Techniques"}
 
-# In-memory document metadata tracker
+# In-memory document metadata tracker (hydrated from vector store on startup)
 document_registry = {}
+
+
+def _sync_registries_from_store() -> None:
+    """Hydrates document_registry and dynamic_domains_registry from stored chunks."""
+    try:
+        stored_docs = vector_store.list_documents()
+        for doc in stored_docs:
+            doc_id = doc.get("document_id")
+            if doc_id and doc_id not in document_registry:
+                document_registry[doc_id] = doc
+            d_key = (doc.get("domain") or "").strip().lower()
+            if d_key and d_key not in dynamic_domains_registry:
+                dynamic_domains_registry[d_key] = f"Domain for {d_key.capitalize()}"
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Could not sync registries from vector store: %s", e)
+
+
+_sync_registries_from_store()
 
 @app.route("/health", methods=["GET"])
 def health_check():
@@ -123,6 +146,7 @@ def create_domain():
 
 @app.route("/api/documents", methods=["GET"])
 def list_documents():
+    _sync_registries_from_store()
     return jsonify(list(document_registry.values())), 200
 
 @app.route("/api/documents/<doc_id>", methods=["GET"])
@@ -237,9 +261,12 @@ def ingest_document():
 def execute_query():
     """Executes the full adaptive domain-aware query pipeline with strict anti-hallucination gating."""
     total_start = time.time()
-    data = request.get_json() or {}
-    query_str = data.get("query", "").strip()
+    data = request.get_json(silent=True) or {}
+    raw_query = data.get("query", "")
+    query_str = raw_query.strip() if isinstance(raw_query, str) else ""
     domain_override = data.get("domain_override")
+    if isinstance(domain_override, str):
+        domain_override = domain_override.strip() or None
     strategy_override = data.get("retrieval_strategy_override")
 
     if not query_str:
@@ -247,91 +274,140 @@ def execute_query():
 
     logger.info(f"Processing query: '{query_str}' (domain_override={domain_override})")
 
-    # Step 1: Lightweight Query Analyzer
-    t_qana_start = time.time()
-    available_domains = list(dynamic_domains_registry.keys())
-    analysis = query_analyzer.analyze(query_str, known_domains=available_domains)
-    logger.debug("Query analyzed in %d ms: %s", int((time.time() - t_qana_start) * 1000), analysis.intent)
+    try:
+        # Step 1: Lightweight Query Analyzer
+        t_qana_start = time.time()
+        available_domains = list(dynamic_domains_registry.keys())
+        analysis = query_analyzer.analyze(query_str, known_domains=available_domains)
+        logger.debug("Query analyzed in %d ms: %s", int((time.time() - t_qana_start) * 1000), analysis.intent)
 
-    # Step 2: Domain Router & Domain Boundary Isolation
-    target_domain, is_domain_valid, domain_reason = domain_router.route(
-        analysis=analysis,
-        available_domains=available_domains,
-        domain_override=domain_override
-    )
-
-    # Check if target domain is completely invalid / un-indexed
-    if not is_domain_valid:
-        total_latency = int((time.time() - total_start) * 1000)
-        logger.warning(f"Domain rejection: {domain_reason}. Gemini will NOT be called.")
-        return jsonify({
-            "query": query_str,
-            "status": "NO_EVIDENCE",
-            "domain": domain_override or analysis.detected_domain_hint,
-            "retrieval_strategy": "none",
-            "answer": "I don't have sufficient information about this topic in the available knowledge base.",
-            "sources": [],
-            "telemetry": {
-                "retrieval_strategy": "none",
-                "domain_detected": target_domain,
-                "retrieval_latency_ms": 0,
-                "candidate_count": 0,
-                "reranking_latency_ms": 0,
-                "evidence_score": 0.0,
-                "evidence_status": "FAIL",
-                "llm_latency_ms": 0,
-                "total_query_latency_ms": total_latency
-            },
-            "refusal_reason": domain_reason
-        }), 200
-
-    # Step 3: Retrieval Router (Selects Dense, Sparse, or Hybrid)
-    selected_strategy, _strat_reason = retrieval_router.select_strategy(analysis, override=strategy_override)
-
-    # Step 4: First-Stage Retrieval (Streamlined on CPU for sub-5s latency)
-    t_ret_start = time.time()
-    candidates = []
-    limit = 12 if config.EMBEDDING_DEVICE == "cpu" else config.TOP_K_CANDIDATES
-
-    if selected_strategy == "sparse":
-        kw = analysis.exact_identifiers or analysis.keywords
-        candidates = sparse_retriever.retrieve(kw, domain=target_domain, limit=limit)
-    elif selected_strategy == "hybrid":
-        kw = analysis.keywords or [query_str]
-        candidates = hybrid_retriever.retrieve(query_str, keywords=kw, domain=target_domain, limit=limit)
-    else: # dense
-        candidates = dense_retriever.retrieve(query_str, domain=target_domain, limit=limit)
-
-    t_ret_ms = int((time.time() - t_ret_start) * 1000)
-
-    # Step 5: Transformer Reranking (BGE Reranker v2-M3) -> Top 5-10
-    t_rerank_start = time.time()
-    reranked_chunks = reranker_service.rerank(query_str, candidates, top_n=config.TOP_K_RERANKED)
-    t_rerank_ms = int((time.time() - t_rerank_start) * 1000)
-
-    # Step 6: Context Optimization (Deduplication, threshold filtering)
-    optimized_context = context_optimizer.optimize(reranked_chunks)
-
-    # Step 7: Strict Evidence Gate Pre-Check (Calibrated threshold: 0.45 for cross-encoder logits)
-    evidence_checker.threshold = 0.45
-    gate_result = evidence_checker.check(query_str, optimized_context)
-
-
-    # CRITICAL CONTRACT: If Evidence Gate FAILS, NEVER call Gemini!
-    if not gate_result.is_sufficient:
-        total_latency = int((time.time() - total_start) * 1000)
-        logger.info(
-            f"Evidence Gate FAILED (Score: {gate_result.confidence_score}). "
-            "Gemini was NOT invoked. Returning NO_EVIDENCE response."
+        # Step 2: Domain Router & Domain Boundary Isolation
+        target_domain, is_domain_valid, domain_reason = domain_router.route(
+            analysis=analysis,
+            available_domains=available_domains,
+            domain_override=domain_override
         )
-        resolved_domain = target_domain or (candidates[0].get("domain") if candidates else "general")
-        return jsonify({
+
+        # Check if target domain is completely invalid / un-indexed
+        if not is_domain_valid:
+            total_latency = int((time.time() - total_start) * 1000)
+            logger.warning(f"Domain rejection: {domain_reason}. Gemini will NOT be called.")
+            return jsonify({
+                "query": query_str,
+                "status": "NO_EVIDENCE",
+                "domain": domain_override or analysis.detected_domain_hint,
+                "retrieval_strategy": "none",
+                "answer": "I don't have sufficient information about this topic in the available knowledge base.",
+                "sources": [],
+                "telemetry": {
+                    "retrieval_strategy": "none",
+                    "domain_detected": target_domain,
+                    "retrieval_latency_ms": 0,
+                    "candidate_count": 0,
+                    "reranking_latency_ms": 0,
+                    "evidence_score": 0.0,
+                    "evidence_status": "FAIL",
+                    "llm_latency_ms": 0,
+                    "total_query_latency_ms": total_latency
+                },
+                "refusal_reason": domain_reason
+            }), 200
+
+        # Step 3: Retrieval Router (Selects Dense, Sparse, or Hybrid)
+        selected_strategy, _strat_reason = retrieval_router.select_strategy(analysis, override=strategy_override)
+
+        # Step 4: First-Stage Retrieval (Streamlined on CPU for fast latency)
+        t_ret_start = time.time()
+        candidates = []
+        limit = 6 if config.EMBEDDING_DEVICE == "cpu" else config.TOP_K_CANDIDATES
+
+        if selected_strategy == "sparse":
+            kw = analysis.exact_identifiers or analysis.keywords
+            candidates = sparse_retriever.retrieve(kw, domain=target_domain, limit=limit)
+        elif selected_strategy == "hybrid":
+            kw = analysis.keywords or [query_str]
+            candidates = hybrid_retriever.retrieve(query_str, keywords=kw, domain=target_domain, limit=limit)
+        else:  # dense
+            candidates = dense_retriever.retrieve(query_str, domain=target_domain, limit=limit)
+
+        t_ret_ms = int((time.time() - t_ret_start) * 1000)
+
+        # Step 5: Transformer Reranking (BGE Reranker v2-M3) -> Top 5-10
+        t_rerank_start = time.time()
+        reranked_chunks = reranker_service.rerank(query_str, candidates, top_n=config.TOP_K_RERANKED)
+        t_rerank_ms = int((time.time() - t_rerank_start) * 1000)
+
+        # Step 6: Context Optimization (Deduplication, threshold filtering)
+        optimized_context = context_optimizer.optimize(reranked_chunks)
+
+        # Step 7: Strict Evidence Gate Pre-Check (Configured threshold from .env)
+        evidence_checker.threshold = config.EVIDENCE_CONFIDENCE_THRESHOLD
+        gate_result = evidence_checker.check(query_str, optimized_context)
+
+        # CRITICAL CONTRACT: If Evidence Gate FAILS, NEVER call Gemini!
+        if not gate_result.is_sufficient:
+            total_latency = int((time.time() - total_start) * 1000)
+            logger.info(
+                f"Evidence Gate FAILED (Score: {gate_result.confidence_score}). "
+                "Gemini was NOT invoked. Returning NO_EVIDENCE response."
+            )
+            resolved_domain = target_domain or (candidates[0].get("domain") if candidates else "general")
+            return jsonify({
+                "query": query_str,
+                "status": "NO_EVIDENCE",
+                "domain": resolved_domain,
+                "retrieval_strategy": selected_strategy,
+                "answer": gate_result.insufficient_response,
+                "sources": [],
+                "telemetry": {
+                    "retrieval_strategy": selected_strategy,
+                    "domain_detected": resolved_domain,
+                    "retrieval_latency_ms": t_ret_ms,
+                    "candidate_count": len(candidates),
+                    "reranking_latency_ms": t_rerank_ms,
+                    "evidence_score": gate_result.confidence_score,
+                    "evidence_status": "FAIL",
+                    "llm_latency_ms": 0,
+                    "total_query_latency_ms": total_latency
+                },
+                "gate_reason": gate_result.reason
+            }), 200
+
+        # Step 8: Grounded Generation (Only when Gate PASSES)
+        logger.info(f"Evidence Gate PASSED (Score: {gate_result.confidence_score}). Invoking Gemini ({config.GEMINI_MODEL})...")
+        gen_result = gemini_generator.generate(query_str, optimized_context)
+        llm_latency_ms = gen_result.get("latency_ms", 0)
+
+        total_latency = int((time.time() - total_start) * 1000)
+
+        # Build structured sources list
+        sources = []
+        for c in optimized_context:
+            src = c.get("source_info", {})
+            sources.append({
+                "document_name": src.get("filename", "Document"),
+                "page": c.get("page"),
+                "section": c.get("section"),
+                "chunk_id": c.get("chunk_id"),
+                "domain": c.get("domain"),
+                "text": (c.get("text") or "")[:400],
+                "relevance_score": c.get("rerank_score", c.get("retrieval_score", 0.0))
+            })
+
+        # Dynamically resolve domain from top evidence if query didn't explicitly name the domain
+        resolved_domain = target_domain or (
+            optimized_context[0].get("domain")
+            if optimized_context
+            else (candidates[0].get("domain") if candidates else "general")
+        )
+
+        response_payload = {
             "query": query_str,
-            "status": "NO_EVIDENCE",
+            "status": "ANSWERED",
             "domain": resolved_domain,
             "retrieval_strategy": selected_strategy,
-            "answer": gate_result.insufficient_response,
-            "sources": [],
+            "answer": gen_result.get("answer", ""),
+            "sources": sources,
             "telemetry": {
                 "retrieval_strategy": selected_strategy,
                 "domain_detected": resolved_domain,
@@ -339,58 +415,17 @@ def execute_query():
                 "candidate_count": len(candidates),
                 "reranking_latency_ms": t_rerank_ms,
                 "evidence_score": gate_result.confidence_score,
-                "evidence_status": "FAIL",
-                "llm_latency_ms": 0,
+                "evidence_status": "PASS",
+                "llm_latency_ms": llm_latency_ms,
                 "total_query_latency_ms": total_latency
-            },
-            "gate_reason": gate_result.reason
-        }), 200
-
-    # Step 8: Gemini 3.5 Flash Grounded Generation (Only when Gate PASSES)
-    logger.info(f"Evidence Gate PASSED (Score: {gate_result.confidence_score}). Invoking Gemini 3.5 Flash...")
-    gen_result = gemini_generator.generate(query_str, optimized_context)
-    llm_latency_ms = gen_result.get("latency_ms", 0)
-
-    total_latency = int((time.time() - total_start) * 1000)
-
-    # Build structured sources list
-    sources = []
-    for c in optimized_context:
-        src = c.get("source_info", {})
-        sources.append({
-            "document_name": src.get("filename", "Document"),
-            "page": c.get("page"),
-            "section": c.get("section"),
-            "chunk_id": c.get("chunk_id"),
-            "domain": c.get("domain"),
-            "relevance_score": c.get("rerank_score", c.get("retrieval_score", 0.0))
-        })
-
-    # Dynamically resolve domain from top evidence if query didn't explicitly name the domain
-    resolved_domain = target_domain or (optimized_context[0].get("domain") if optimized_context else (candidates[0].get("domain") if candidates else "general"))
-
-    response_payload = {
-        "query": query_str,
-        "status": "ANSWERED",
-        "domain": resolved_domain,
-        "retrieval_strategy": selected_strategy,
-        "answer": gen_result.get("answer", ""),
-        "sources": sources,
-        "telemetry": {
-            "retrieval_strategy": selected_strategy,
-            "domain_detected": resolved_domain,
-            "retrieval_latency_ms": t_ret_ms,
-            "candidate_count": len(candidates),
-            "reranking_latency_ms": t_rerank_ms,
-            "evidence_score": gate_result.confidence_score,
-            "evidence_status": "PASS",
-            "llm_latency_ms": llm_latency_ms,
-            "total_query_latency_ms": total_latency
+            }
         }
-    }
 
-    logger.info(f"Query answered successfully in {total_latency}ms.")
-    return jsonify(response_payload), 200
+        logger.info(f"Query answered successfully in {total_latency}ms.")
+        return jsonify(response_payload), 200
+    except Exception as e:
+        logger.exception("Unhandled error in query pipeline: %s", e)
+        return jsonify({"error": f"Query pipeline error: {e!s}"}), 500
 
 if __name__ == "__main__":
     port = config.PORT
