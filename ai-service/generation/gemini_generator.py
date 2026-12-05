@@ -60,7 +60,12 @@ class GeminiGenerator:
             except Exception:  # noqa: BLE001
                 logger.info("Google GenAI SDK not installed. Will use direct Google Gemini REST API.")
 
-    def generate(self, query: str, evidence_chunks: list[dict[str, Any]]) -> dict[str, Any]:
+    def generate(
+        self,
+        query: str,
+        evidence_chunks: list[dict[str, Any]],
+        history: list[dict[str, Any]] | None = None
+    ) -> dict[str, Any]:
         """Generates a grounded response strictly from evidence chunks using Google Gemini API."""
         start_time = time.time()
 
@@ -80,10 +85,21 @@ class GeminiGenerator:
             evidence_texts.append(f"--- Evidence Pass {idx+1} [{header}] ---\n{c.get('text', '')}")
 
         formatted_context = "\n\n".join(evidence_texts)
+
+        history_block = ""
+        if history:
+            turns = []
+            for h in history[-6:]:
+                if isinstance(h, dict) and h.get("text"):
+                    role_label = "User" if h.get("role") == "user" else "Assistant"
+                    turns.append(f"{role_label}: {str(h.get('text'))[:600]}")
+            if turns:
+                history_block = "CONVERSATION HISTORY:\n" + "\n".join(turns) + "\n\n"
+
         prompt = f"""EVIDENCE CONTEXT:
 {formatted_context}
 
-USER QUESTION:
+{history_block}USER QUESTION:
 {query}
 
 GROUNDED ANSWER (with citations):"""

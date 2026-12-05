@@ -306,10 +306,16 @@ export default function ChatInterface({ domains = [], initialPrompt = '', health
     setLoading(true);
 
     try {
+      const history = messages
+        .filter((m) => !m.isWelcome && !m.isError && m.text)
+        .slice(-6)
+        .map((m) => ({ role: m.role, text: m.text }));
+
       const response = await queryRAG(
         userPrompt,
         selectedDomain || null,
-        selectedStrategy === 'auto' ? null : selectedStrategy
+        selectedStrategy === 'auto' ? null : selectedStrategy,
+        history
       );
 
       const cleanedText = cleanAnswerText(response.answer) || 

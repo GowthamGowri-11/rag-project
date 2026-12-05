@@ -82,14 +82,15 @@ export async function deleteDocument(docId) {
   return await handleResponse(res, 'Failed to delete document');
 }
 
-export async function queryRAG(query, domainOverride = null, strategyOverride = null) {
+export async function queryRAG(query, domainOverride = null, strategyOverride = null, history = []) {
   const res = await fetch(`${API_BASE}/chat/query`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       query,
       domain_override: domainOverride || null,
-      retrieval_strategy_override: strategyOverride || null
+      retrieval_strategy_override: strategyOverride || null,
+      history: Array.isArray(history) ? history : []
     })
   });
   return await handleResponse(res, 'Query pipeline failed');

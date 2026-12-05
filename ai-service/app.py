@@ -268,17 +268,33 @@ def execute_query():
     if isinstance(domain_override, str):
         domain_override = domain_override.strip() or None
     strategy_override = data.get("retrieval_strategy_override")
+    history = data.get("history") if isinstance(data.get("history"), list) else []
 
     if not query_str:
         return jsonify({"error": "Query cannot be empty"}), 400
 
-    logger.info(f"Processing query: '{query_str}' (domain_override={domain_override})")
+    # Contextualize short/referential follow-up queries (e.g., "simply tell it", "explain more")
+    retrieval_query = query_str
+    if history:
+        q_words = query_str.lower().split()
+        referential_terms = {"it", "that", "this", "above", "simply", "simplify", "summarize", "summary", "explain", "more", "example", "examples", "short"}
+        is_followup = len(q_words) <= 6 or any(t in referential_terms for t in q_words)
+        if is_followup:
+            prior_users = [
+                h.get("text", "").strip()
+                for h in history
+                if isinstance(h, dict) and h.get("role") == "user" and h.get("text")
+            ]
+            if prior_users:
+                retrieval_query = f"{prior_users[-1]} {query_str}"
+
+    logger.info(f"Processing query: '{query_str}' (retrieval_query='{retrieval_query}', domain_override={domain_override})")
 
     try:
         # Step 1: Lightweight Query Analyzer
         t_qana_start = time.time()
         available_domains = list(dynamic_domains_registry.keys())
-        analysis = query_analyzer.analyze(query_str, known_domains=available_domains)
+        analysis = query_analyzer.analyze(retrieval_query, known_domains=available_domains)
         logger.debug("Query analyzed in %d ms: %s", int((time.time() - t_qana_start) * 1000), analysis.intent)
 
         # Step 2: Domain Router & Domain Boundary Isolation
@@ -325,16 +341,16 @@ def execute_query():
             kw = analysis.exact_identifiers or analysis.keywords
             candidates = sparse_retriever.retrieve(kw, domain=target_domain, limit=limit)
         elif selected_strategy == "hybrid":
-            kw = analysis.keywords or [query_str]
-            candidates = hybrid_retriever.retrieve(query_str, keywords=kw, domain=target_domain, limit=limit)
+            kw = analysis.keywords or [retrieval_query]
+            candidates = hybrid_retriever.retrieve(retrieval_query, keywords=kw, domain=target_domain, limit=limit)
         else:  # dense
-            candidates = dense_retriever.retrieve(query_str, domain=target_domain, limit=limit)
+            candidates = dense_retriever.retrieve(retrieval_query, domain=target_domain, limit=limit)
 
         t_ret_ms = int((time.time() - t_ret_start) * 1000)
 
         # Step 5: Transformer Reranking (BGE Reranker v2-M3) -> Top 5-10
         t_rerank_start = time.time()
-        reranked_chunks = reranker_service.rerank(query_str, candidates, top_n=config.TOP_K_RERANKED)
+        reranked_chunks = reranker_service.rerank(retrieval_query, candidates, top_n=config.TOP_K_RERANKED)
         t_rerank_ms = int((time.time() - t_rerank_start) * 1000)
 
         # Step 6: Context Optimization (Deduplication, threshold filtering)
@@ -375,7 +391,7 @@ def execute_query():
 
         # Step 8: Grounded Generation (Only when Gate PASSES)
         logger.info(f"Evidence Gate PASSED (Score: {gate_result.confidence_score}). Invoking Gemini ({config.GEMINI_MODEL})...")
-        gen_result = gemini_generator.generate(query_str, optimized_context)
+        gen_result = gemini_generator.generate(query_str, optimized_context, history=history)
         llm_latency_ms = gen_result.get("latency_ms", 0)
 
         total_latency = int((time.time() - total_start) * 1000)
