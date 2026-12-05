@@ -1,24 +1,20 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { 
-  Send, 
   Trash2, 
   Copy, 
   Check, 
-  ChevronDown, 
-  ChevronRight, 
-  ShieldCheck, 
   AlertCircle, 
   Cpu, 
-  ExternalLink,
   ArrowUp,
-  Info,
   Mic,
-  MicOff,
+  Volume2,
+  VolumeX,
   Globe,
   X
 } from 'lucide-react';
 import { queryRAG } from '../services/api';
 import { useSpeechRecognition, VOICE_LANGUAGES } from '../hooks/useSpeechRecognition';
+import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
 
 /**
  * Strips robotic citation brackets like [Source: filename.pdf] for natural reading.
@@ -125,7 +121,7 @@ function clearChatSession() {
   }
 }
 
-export default function ChatInterface({ domains = [], initialPrompt = '' }) {
+export default function ChatInterface({ domains = [], initialPrompt = '', health = null }) {
   const saved = loadChatSession();
 
   const [queryText, setQueryText] = useState(initialPrompt || '');
@@ -172,6 +168,16 @@ export default function ChatInterface({ domains = [], initialPrompt = '' }) {
     null
   );
 
+  // Optional answer narration (does not change retrieval / text response flow)
+  const {
+    isSupported: isSpeechOutSupported,
+    speakerEnabled,
+    isSpeaking,
+    toggleSpeaker,
+    speak,
+    stop: stopSpeaking
+  } = useSpeechSynthesis();
+
   useEffect(() => {
     if (initialPrompt) {
       setQueryText(initialPrompt);
@@ -180,6 +186,15 @@ export default function ChatInterface({ domains = [], initialPrompt = '' }) {
       }
     }
   }, [initialPrompt]);
+
+  // When AI service comes back online, drop offline/error bubbles only (keep real answers)
+  useEffect(() => {
+    if (health?.ai_service?.status !== 'HEALTHY') return;
+    setMessages((prev) => {
+      const next = prev.filter((m) => !m.isError);
+      return next.length === prev.length ? prev : next;
+    });
+  }, [health?.ai_service?.status]);
 
   // Close language selector when clicking outside
   useEffect(() => {
@@ -218,7 +233,6 @@ export default function ChatInterface({ domains = [], initialPrompt = '' }) {
 
   // Progressive animation through execution stages during query
   useEffect(() => {
-    let interval;
     if (loading) {
       setActiveStepIndex(0);
       setProgressPercent(15);
@@ -241,6 +255,7 @@ export default function ChatInterface({ domains = [], initialPrompt = '' }) {
   }, [loading]);
 
   const handleClear = () => {
+    stopSpeaking();
     const resetMessages = [
       {
         id: `welcome_reset_${Date.now()}`,
@@ -279,6 +294,7 @@ export default function ChatInterface({ domains = [], initialPrompt = '' }) {
 
     const userPrompt = textToSend.trim();
     setQueryText('');
+    stopSpeaking();
 
     const userMsg = {
       id: `user_${Date.now()}`,
@@ -316,14 +332,23 @@ export default function ChatInterface({ domains = [], initialPrompt = '' }) {
       };
 
       setMessages((prev) => [...prev, aiMsg]);
+
+      // Narrate aloud only when speaker is enabled (text answer always shown above)
+      if (speakerEnabled) {
+        speak(cleanedText, selectedLanguage || 'en-IN');
+      }
     } catch (err) {
+      const errorText = `Query processing notice: ${err.message || 'Unable to connect to gateway.'}`;
       const errorMsg = {
         id: `err_${Date.now()}`,
         role: 'assistant',
-        text: `Query processing notice: ${err.message || 'Unable to connect to gateway.'}`,
+        text: errorText,
         isError: true
       };
       setMessages((prev) => [...prev, errorMsg]);
+      if (speakerEnabled) {
+        speak(errorText, selectedLanguage || 'en-IN');
+      }
     } finally {
       setLoading(false);
     }
@@ -341,7 +366,7 @@ export default function ChatInterface({ domains = [], initialPrompt = '' }) {
     { label: 'Domain Isolation', detail: selectedDomain ? `Filtered namespace: "${selectedDomain}"` : 'Global namespace partition' },
     { label: 'Vector Retrieval', detail: 'Searching Qdrant Cloud (BGE-M3 1024-dim)' },
     { label: 'Cross-Encoder Reranker', detail: 'Scoring passages with BGE Reranker v2-M3' },
-    { label: 'Strict Evidence Gate', detail: 'Evaluating threshold (>= 0.25 confidence)' },
+    { label: 'Strict Evidence Gate', detail: 'Evaluating threshold (>= 0.45 confidence)' },
     { label: 'Grounded Synthesis', detail: 'Generating verified answer via Gemini Flash' }
   ];
 
@@ -410,9 +435,6 @@ export default function ChatInterface({ domains = [], initialPrompt = '' }) {
           }
 
           // Assistant Message
-          const isRefused = msg.status === 'NO_EVIDENCE' || msg.telemetry?.evidence_status === 'FAIL';
-          const isExpanded = expandedTelemetry[msg.id];
-
           return (
             <div key={msg.id} className="msg-row assistant">
               <div className="chat-avatar-atlyx" style={{ flexShrink: 0, marginTop: '2px' }}>
@@ -424,94 +446,6 @@ export default function ChatInterface({ domains = [], initialPrompt = '' }) {
                 <div className="assistant-text-box">
                   <FormattedAnswer text={msg.text} />
                 </div>
-
-                {/* Telemetry & Sources Inspection Widget */}
-                {msg.telemetry && (
-                  <div className="evidence-telemetry-widget">
-                    <div 
-                      className="telemetry-summary-bar"
-                      onClick={() => toggleTelemetry(msg.id)}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span className={`gate-badge ${isRefused ? 'refused' : 'pass'}`}>
-                          {isRefused ? (
-                            <>
-                              <AlertCircle size={11} />
-                              <span>EVIDENCE REFUSAL</span>
-                            </>
-                          ) : (
-                            <>
-                              <ShieldCheck size={11} />
-                              <span>EVIDENCE VERIFIED</span>
-                            </>
-                          )}
-                        </span>
-
-                        <span className="telemetry-pill">
-                          Strategy: {msg.telemetry.retrieval_strategy || 'dense'}
-                        </span>
-
-                        {msg.telemetry.evidence_score !== undefined && (
-                          <span className="telemetry-pill">
-                            Match: {(msg.telemetry.evidence_score * 100).toFixed(0)}%
-                          </span>
-                        )}
-
-                        {msg.telemetry.total_query_latency_ms && (
-                          <span className="telemetry-pill">
-                            {msg.telemetry.total_query_latency_ms}ms
-                          </span>
-                        )}
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        <span>{msg.sources?.length || 0} citations</span>
-                        {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                      </div>
-                    </div>
-
-                    {/* Expandable Inspection Drawer */}
-                    {isExpanded && (
-                      <div className="telemetry-drawer-body">
-                        {msg.sources && msg.sources.length > 0 ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                            {msg.sources.map((src, i) => (
-                              <div key={i} className="source-item">
-                                <div className="source-header">
-                                  <div className="source-name">
-                                    <img src="/atlyx-logo.png?v=3" alt="" />
-                                    <span>{src.document_name || 'Document Chunk'}</span>
-                                  </div>
-                                  {src.relevance_score && (
-                                    <span className="source-score">
-                                      {(src.relevance_score * 100).toFixed(1)}% match
-                                    </span>
-                                  )}
-                                </div>
-                                
-                                <div className="source-meta">
-                                  Domain: {src.domain || 'global'} • Chunk: {src.chunk_id || `chunk_${i+1}`}
-                                  {src.page && ` • Page ${src.page}`}
-                                  {src.section && ` • Section: ${src.section}`}
-                                </div>
-
-                                {src.text && (
-                                  <div className="source-excerpt">
-                                    "{src.text.slice(0, 200)}..."
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                            No passage exceeded the Evidence Gate threshold. Zero LLM synthesis was triggered.
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
 
                 {/* Message Actions */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
@@ -715,10 +649,31 @@ export default function ChatInterface({ domains = [], initialPrompt = '' }) {
                     )}
                   </div>
 
+                  {/* Answer speaker (TTS) — optional; does not change text answers */}
+                  {isSpeechOutSupported && (
+                    <button
+                      type="button"
+                      onClick={toggleSpeaker}
+                      className={`input-ctrl-btn input-ctrl-btn--icon ${speakerEnabled ? 'speaker-on' : ''} ${isSpeaking ? 'speaking' : ''}`}
+                      title={speakerEnabled ? 'Voice output on — click to mute' : 'Voice output off — click to enable'}
+                      aria-label={speakerEnabled ? 'Disable spoken answers' : 'Enable spoken answers'}
+                      aria-pressed={speakerEnabled}
+                    >
+                      {speakerEnabled ? (
+                        <Volume2 size={14} color="var(--atlyx-accent)" />
+                      ) : (
+                        <VolumeX size={14} color="var(--text-secondary)" />
+                      )}
+                    </button>
+                  )}
+
                   {/* Microphone Button */}
                   <button
                     type="button"
-                    onClick={toggleListening}
+                    onClick={() => {
+                      if (!isListening) stopSpeaking();
+                      toggleListening();
+                    }}
                     disabled={loading}
                     className={`input-ctrl-btn input-ctrl-btn--icon ${isListening ? 'listening' : ''}`}
                     title={isListening ? 'Stop voice input' : 'Start voice input'}
