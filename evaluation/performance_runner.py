@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import time
+
 import numpy as np
 
 # Ensure ai-service is in sys.path
@@ -9,10 +10,10 @@ ai_service_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '
 if ai_service_dir not in sys.path:
     sys.path.insert(0, ai_service_dir)
 
+from app import app
 from config import config
-from app import app, gemini_generator, dynamic_domains_registry
-from ingestion.loaders import load_document
 from ingestion import AdaptiveChunkingSelector, BGEM3EmbeddingService, DocumentAnalyzer
+from ingestion.loaders import load_document
 from vector_store import QdrantKnowledgeStore
 
 
@@ -98,10 +99,8 @@ Before calling generative models, confidence thresholds verify passage relevance
     # Select 25 diverse queries (both passing and refusing)
     test_queries = queries[:25]
 
-    query_analysis_latencies = []
     retrieval_latencies = []
     reranking_latencies = []
-    evidence_gate_latencies = []
     llm_latencies = []
     total_query_latencies = []
 

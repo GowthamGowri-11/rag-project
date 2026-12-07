@@ -9,7 +9,6 @@ if ai_service_dir not in sys.path:
 
 from config import config
 from retrieval import BGERerankerService
-from vector_store import QdrantKnowledgeStore
 
 
 class TestRealBGEReranker(unittest.TestCase):
@@ -56,7 +55,6 @@ class TestRealBGEReranker(unittest.TestCase):
 
         self.assertEqual(len(reranked), 2)
         top_result = reranked[0]
-        second_result = reranked[1]
 
         score_rel = next(c["rerank_score"] for c in reranked if c["chunk_id"] == "doc_rel")
         score_irr = next(c["rerank_score"] for c in reranked if c["chunk_id"] == "doc_irr")

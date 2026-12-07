@@ -1,4 +1,3 @@
-const fs = require('fs');
 const FormData = require('form-data');
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://127.0.0.1:8000';
@@ -82,7 +81,8 @@ class AIServiceClient {
   async getDomains() {
     const response = await fetch(`${AI_SERVICE_URL}/api/domains`, {
       method: 'GET',
-      headers: { 'Accept': 'application/json' }
+      headers: { 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(15000)
     });
 
     if (!response.ok) {
@@ -99,7 +99,8 @@ class AIServiceClient {
     const response = await fetch(`${AI_SERVICE_URL}/api/domains`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, description })
+      body: JSON.stringify({ name, description }),
+      signal: AbortSignal.timeout(15000)
     });
 
     if (!response.ok) {
@@ -116,7 +117,8 @@ class AIServiceClient {
   async getDocuments() {
     const response = await fetch(`${AI_SERVICE_URL}/api/documents`, {
       method: 'GET',
-      headers: { 'Accept': 'application/json' }
+      headers: { 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(15000)
     });
     if (!response.ok) {
       throw new Error(`Failed to fetch documents: HTTP ${response.status}`);
@@ -130,7 +132,8 @@ class AIServiceClient {
   async getDocument(docId) {
     const response = await fetch(`${AI_SERVICE_URL}/api/documents/${docId}`, {
       method: 'GET',
-      headers: { 'Accept': 'application/json' }
+      headers: { 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(15000)
     });
     if (!response.ok) {
       throw new Error(`Document ${docId} not found`);
@@ -144,7 +147,8 @@ class AIServiceClient {
   async deleteDocument(docId) {
     const response = await fetch(`${AI_SERVICE_URL}/api/documents/${docId}`, {
       method: 'DELETE',
-      headers: { 'Accept': 'application/json' }
+      headers: { 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(15000)
     });
     if (!response.ok) {
       throw new Error(`Failed to delete document ${docId}`);

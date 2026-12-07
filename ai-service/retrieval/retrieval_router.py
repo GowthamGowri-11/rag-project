@@ -13,9 +13,11 @@ class RetrievalRouter:
         if override and override in ["dense", "sparse", "hybrid"]:
             return cast(RetrievalMode, override), f"Explicit strategy override: {override}"
 
-        # 1. Exact identifiers (CVEs, RFCs, specific IDs) -> Hybrid (Dense Neural + Lexical Fusion)
+        # 1. Exact identifiers (CVEs, RFCs, specific IDs) -> Sparse (or Hybrid if comparative)
         if analysis.exact_identifiers or analysis.intent == "exact_identifier_search":
-            return "hybrid", "Selected hybrid retrieval for exact identifier + semantic context matching."
+            if analysis.is_comparison:
+                return "hybrid", "Selected hybrid retrieval for comparative exact identifier query."
+            return "sparse", "Selected sparse retrieval for exact identifier matching."
 
         # 2. Complex or comparative questions -> Hybrid (Dense + Lexical)
         if analysis.is_comparison or analysis.complexity == "high" or analysis.intent == "cross_document_comparison":

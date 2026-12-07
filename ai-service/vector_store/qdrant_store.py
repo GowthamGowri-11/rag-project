@@ -1,5 +1,9 @@
+import json
 import logging
+import math
+import os
 import uuid
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -15,8 +19,34 @@ class QdrantKnowledgeStore:
         self.collection_name = collection_name
         self.client: Any = None
         self._is_connected = False
-        self._memory_storage: dict[str, Any] = {} # In-memory fallback if remote Qdrant is unreachable
+        self._memory_storage: dict[str, Any] = {} # Local fallback if remote Qdrant is unreachable
+        self._fallback_path = Path(__file__).resolve().parent.parent / ".local_qdrant_fallback.json"
         self._init_connection()
+
+    def _load_local_fallback(self) -> None:
+        if not self._fallback_path.exists():
+            return
+        try:
+            with open(self._fallback_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                self._memory_storage = data
+                logger.info(
+                    "Loaded %d persisted chunks from local fallback store (%s).",
+                    len(self._memory_storage),
+                    self._fallback_path.name,
+                )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Could not load local fallback store: %s", e)
+
+    def _save_local_fallback(self) -> None:
+        try:
+            tmp_path = self._fallback_path.with_suffix(".tmp")
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(self._memory_storage, f)
+            os.replace(tmp_path, self._fallback_path)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Could not save local fallback store: %s", e)
 
     def _init_connection(self):
         try:
@@ -37,9 +67,10 @@ class QdrantKnowledgeStore:
         except Exception as e:  # noqa: BLE001
             logger.warning(
                 f"Could not connect to remote Qdrant at {self.url} ({e!s}). "
-                "Switching to in-memory simulated vector storage for development/scaffold."
+                "Switching to persistent local vector storage fallback."
             )
             self._is_connected = False
+            self._load_local_fallback()
 
     def _ensure_collection(self):
         if not self._is_connected or not self.client:
@@ -99,12 +130,13 @@ class QdrantKnowledgeStore:
             except Exception as e:  # noqa: BLE001
                 logger.error(f"Qdrant remote upsert failed: {e}. Storing in memory fallback.")
 
-        # Fallback in-memory storage
+        # Fallback local storage
         for idx, chunk in enumerate(chunks):
             self._memory_storage[chunk.id] = {
                 "vector": dense_vectors[idx],
                 "payload": chunk.to_dict()
             }
+        self._save_local_fallback()
         return True
 
     def search_dense(self, query_vector: list[float], domain: str | None = None, limit: int = 30) -> list[dict[str, Any]]:
@@ -155,15 +187,17 @@ class QdrantKnowledgeStore:
             except Exception as e:  # noqa: BLE001
                 logger.error(f"Qdrant search error: {e}")
 
-        # In-memory search fallback
+        # In-memory search fallback with full cosine similarity
+        q_norm = math.sqrt(sum(a * a for a in query_vector)) or 1.0
         results = []
         for item in self._memory_storage.values():
             payload = item["payload"]
             if domain and payload.get("domain", "").lower() != domain.lower():
                 continue
-            # Cosine similarity calculation
             v = item["vector"]
+            v_norm = math.sqrt(sum(b * b for b in v)) or 1.0
             dot_product = sum(a * b for a, b in zip(query_vector, v))
+            cosine = dot_product / (q_norm * v_norm)
             results.append({
                 "chunk_id": payload.get("chunk_id"),
                 "document_id": payload.get("document_id"),
@@ -172,7 +206,7 @@ class QdrantKnowledgeStore:
                 "source_info": payload.get("source_info", {}),
                 "section": payload.get("section"),
                 "page": payload.get("page"),
-                "retrieval_score": round(max(dot_product, 0.0), 4)
+                "retrieval_score": round(max(cosine, 0.0), 4)
             })
         results.sort(key=lambda x: x["retrieval_score"], reverse=True)
         return results[:limit]
@@ -306,7 +340,45 @@ class QdrantKnowledgeStore:
         keys_to_del = [k for k, v in self._memory_storage.items() if v["payload"].get("document_id") == document_id]
         for k in keys_to_del:
             del self._memory_storage[k]
+        if keys_to_del:
+            self._save_local_fallback()
         return True
+
+    def list_documents(self) -> list[dict[str, Any]]:
+        """Reconstructs indexed document summaries from stored chunk payloads."""
+        docs_map: dict[str, dict[str, Any]] = {}
+
+        def _accumulate(payload: dict[str, Any]) -> None:
+            doc_id = payload.get("document_id")
+            if not doc_id:
+                return
+            if doc_id not in docs_map:
+                src = payload.get("source_info") or {}
+                docs_map[doc_id] = {
+                    "document_id": doc_id,
+                    "filename": src.get("filename", doc_id),
+                    "domain": payload.get("domain", "rag"),
+                    "document_type": payload.get("document_type", "txt"),
+                    "chunking_strategy": payload.get("chunk_strategy", "adaptive"),
+                    "chunk_count": 0,
+                    "file_size_bytes": 0,
+                    "uploaded_at": None,
+                }
+            docs_map[doc_id]["chunk_count"] += 1
+            docs_map[doc_id]["file_size_bytes"] += len((payload.get("text") or "").encode("utf-8"))
+
+        if self._is_connected and self.client:
+            try:
+                points, _ = self.client.scroll(collection_name=self.collection_name, limit=1000, with_payload=True)
+                for p in points:
+                    _accumulate(getattr(p, "payload", None) or {})
+            except Exception as e:  # noqa: BLE001
+                logger.error(f"Error listing documents from Qdrant: {e}")
+
+        for item in self._memory_storage.values():
+            _accumulate(item.get("payload") or {})
+
+        return list(docs_map.values())
 
     def get_status(self) -> dict[str, Any]:
         return {

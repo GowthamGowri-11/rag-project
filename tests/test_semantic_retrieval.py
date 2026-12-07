@@ -126,7 +126,7 @@ class TestSemanticRetrieval(unittest.TestCase):
         print("\n" + "-" * 60)
         print("SEMANTIC PARAPHRASE RETRIEVAL RESULTS (N = 22)")
         print("-" * 60)
-        print(f"Metric              | Dense Only | Dense + BGE Reranker | Delta")
+        print("Metric              | Dense Only | Dense + BGE Reranker | Delta")
         print(f"Hit Rate @ {k}        | {dense_hit_rate * 100:.1f}%     | {rerank_hit_rate * 100:.1f}%              | +{(rerank_hit_rate - dense_hit_rate) * 100:.1f}%")
         print(f"MRR                 | {dense_mrr:.4f}     | {rerank_mrr:.4f}               | +{(rerank_mrr - dense_mrr):.4f}")
         print(f"Recall @ {k}         | {dense_avg_recall * 100:.1f}%     | {rerank_avg_recall * 100:.1f}%              | +{(rerank_avg_recall - dense_avg_recall) * 100:.1f}%")

@@ -4,7 +4,9 @@
   "private": true,
   "description": "Adaptive Domain-Aware RAG with strict grounding and dynamic domain isolation",
   "scripts": {
-    "dev": "concurrently -n \"gateway,frontend\" -c \"blue,cyan\" \"npm run backend\" \"npm run frontend\"",
+    "dev": "concurrently -n \"ai,gateway,frontend\" -c \"yellow,blue,cyan\" \"npm run ai-service\" \"npm run backend\" \"npm run frontend\"",
+    "dev:all": "concurrently -n \"ai,gateway,frontend\" -c \"yellow,blue,cyan\" \"npm run ai-service\" \"npm run backend\" \"npm run frontend\"",
+    "dev:web": "concurrently -n \"gateway,frontend\" -c \"blue,cyan\" \"npm run backend\" \"npm run frontend\"",
     "frontend": "npm --prefix frontend run dev",
     "backend": "npm --prefix backend start",
     "ai-service": "python ai-service/app.py"

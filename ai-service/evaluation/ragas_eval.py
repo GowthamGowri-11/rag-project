@@ -8,10 +8,14 @@ from typing import Any
 try:
     from langchain_google_vertexai import ChatVertexAI
     mod = types.ModuleType("langchain_community.chat_models.vertexai")
-    mod.ChatVertexAI = ChatVertexAI
+    mod.ChatVertexAI = ChatVertexAI  # type: ignore[attr-defined]
     sys.modules["langchain_community.chat_models.vertexai"] = mod
 except Exception:
-    pass
+    mod = types.ModuleType("langchain_community.chat_models.vertexai")
+    class _StubChatVertexAI:
+        pass
+    mod.ChatVertexAI = _StubChatVertexAI  # type: ignore[attr-defined]
+    sys.modules.setdefault("langchain_community.chat_models.vertexai", mod)
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +38,9 @@ class RagasEvaluator:
     def _init_ragas(self):
         try:
             from google import genai
-            from ragas.llms import llm_factory
-            from ragas.embeddings import LangchainEmbeddingsWrapper
             from langchain_core.embeddings import Embeddings
+            from ragas.embeddings import LangchainEmbeddingsWrapper
+            from ragas.llms import llm_factory
 
             client = genai.Client(api_key=self.api_key)
             self._llm = llm_factory(model=self.model_name, provider="google", client=client)
@@ -69,8 +73,8 @@ class RagasEvaluator:
 
         try:
             from datasets import Dataset
-            from ragas import evaluate, RunConfig
-            from ragas.metrics import faithfulness, answer_relevancy, context_precision, context_recall
+            from ragas import RunConfig, evaluate
+            from ragas.metrics import answer_relevancy, context_precision, context_recall, faithfulness
 
             data = {
                 "user_input": [question],

@@ -61,10 +61,23 @@ app.use((err, req, res, next) => {
   });
 });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`=======================================================`);
   console.log(`🚀 Adaptive Domain-Aware RAG Gateway is running!`);
   console.log(`🌐 Port: ${PORT}`);
   console.log(`🔗 AI Service URL: ${process.env.AI_SERVICE_URL || 'http://127.0.0.1:8000'}`);
   console.log(`=======================================================`);
+});
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`\n❌ Port ${PORT} is already in use.`);
+    console.error(`   Run this command to find and kill the blocking process:`);
+    console.error(`   PowerShell:  Get-Process -Name node | Stop-Process -Force`);
+    console.error(`   Then retry:  npm run dev\n`);
+    process.exit(1);
+  } else {
+    console.error('❌ Server error:', err);
+    process.exit(1);
+  }
 });

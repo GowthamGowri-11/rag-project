@@ -1,5 +1,6 @@
-from PIL import Image
 from pathlib import Path
+
+from PIL import Image
 
 src = Path(r"c:\Users\GOWTHAMGOWRI\Desktop\RAG - Project\frontend\public\atlyx-brand.png")
 img = Image.open(src).convert("RGBA")

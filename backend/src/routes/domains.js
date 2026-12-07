@@ -23,6 +23,11 @@ router.post('/', async (req, res, next) => {
     const created = await aiClient.createDomain(name.trim(), description || '');
     res.status(201).json(created);
   } catch (err) {
+    if (err.message.includes('fetch failed') || err.message.includes('ECONNREFUSED') || err.name === 'TimeoutError') {
+      return res.status(503).json({
+        error: 'AI Service is offline or still loading models. Please wait for port 8000 and retry.'
+      });
+    }
     next(err);
   }
 });

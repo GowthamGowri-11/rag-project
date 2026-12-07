@@ -72,7 +72,23 @@ class HTMLLoader(BaseDocumentLoader):
         if not sections:
             sections = [DocumentSection(title="Main Content", content=clean_text, level=1)]
         else:
-            sections[0].content = clean_text
+            # Distribute clean_text slices across extracted heading sections
+            populated: list[DocumentSection] = []
+            cursor = 0
+            for idx, sec in enumerate(sections):
+                pos = clean_text.find(sec.title, cursor)
+                if pos == -1:
+                    continue
+                next_pos = len(clean_text)
+                for nxt in sections[idx + 1:]:
+                    cand = clean_text.find(nxt.title, pos + len(sec.title))
+                    if cand != -1:
+                        next_pos = cand
+                        break
+                slice_text = clean_text[pos + len(sec.title):next_pos].strip()
+                populated.append(DocumentSection(title=sec.title, content=slice_text or sec.title, level=sec.level))
+                cursor = pos + len(sec.title)
+            sections = populated if populated else [DocumentSection(title="Main Content", content=clean_text, level=1)]
 
         return DocumentRepresentation(
             document_id=f"doc_{uuid.uuid4().hex[:12]}",

@@ -1,4 +1,3 @@
-import json
 import os
 import sys
 import unittest
@@ -8,7 +7,7 @@ ai_service_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '
 if ai_service_dir not in sys.path:
     sys.path.insert(0, ai_service_dir)
 
-from app import app, gemini_generator, dynamic_domains_registry
+from app import app, dynamic_domains_registry, gemini_generator
 
 
 class TestEvidenceGate(unittest.TestCase):

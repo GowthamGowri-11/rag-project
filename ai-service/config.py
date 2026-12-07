@@ -21,7 +21,7 @@ class AppConfig:
 
     # Google Gemini API
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3-flash-preview")
 
     # Qdrant Vector DB
     QDRANT_URL: str = os.getenv("QDRANT_URL", "http://localhost:6333")

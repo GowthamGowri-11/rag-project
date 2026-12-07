@@ -53,7 +53,7 @@ class TestAdaptiveRouter(unittest.TestCase):
 
         # Select 35 queries covering exact IDs, conceptual, comparison, multi-term, direct factual
         cls.test_suite = [
-            q for q in all_queries 
+            q for q in all_queries
             if q.get("query_type") in ["exact_identifier", "conceptual", "comparison", "multi_term", "direct_factual"]
         ][:35]
         print(f"Selected {len(cls.test_suite)} queries for dynamic routing and execution verification.")

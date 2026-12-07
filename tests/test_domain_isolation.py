@@ -1,4 +1,3 @@
-import json
 import os
 import sys
 import unittest
@@ -8,11 +7,11 @@ ai_service_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '
 if ai_service_dir not in sys.path:
     sys.path.insert(0, ai_service_dir)
 
+from app import app, dynamic_domains_registry, gemini_generator
 from config import config
 from ingestion import BGEM3EmbeddingService
 from retrieval import DenseRetriever
 from vector_store import QdrantKnowledgeStore
-from app import app, dynamic_domains_registry, gemini_generator
 
 
 class TestDomainIsolation(unittest.TestCase):
@@ -90,7 +89,7 @@ class TestDomainIsolation(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         data = res.get_json()
 
-        print(f"\n[Domain Isolation 3] Unknown domain 'clinical_cardiology' query")
+        print("\n[Domain Isolation 3] Unknown domain 'clinical_cardiology' query")
         print(f"  Status        : {data['status']}")
         print(f"  Refusal Reason: {data.get('refusal_reason')}")
         print(f"  LLM Latency   : {data['telemetry']['llm_latency_ms']} ms")

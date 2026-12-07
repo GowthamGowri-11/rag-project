@@ -38,9 +38,10 @@ const DEFAULT_LANGUAGE = "en-IN";
 const STORAGE_KEY = "chatbot_voice_language";
 
 // Check browser support for Speech Recognition
-const SpeechRecognition = 
-  window.SpeechRecognition || 
-  window.webkitSpeechRecognition;
+const SpeechRecognition =
+  typeof window !== 'undefined'
+    ? (window.SpeechRecognition || window.webkitSpeechRecognition)
+    : null;
 
 const isSupported = !!SpeechRecognition;
 
@@ -63,11 +64,20 @@ export function useSpeechRecognition(onTranscript, onInterimTranscript) {
 
   const recognitionRef = useRef(null);
   const finalTranscriptRef = useRef('');
+  const onTranscriptRef = useRef(onTranscript);
+  const onInterimRef = useRef(onInterimTranscript);
 
-  // Initialize recognition instance
+  useEffect(() => {
+    onTranscriptRef.current = onTranscript;
+  }, [onTranscript]);
+
+  useEffect(() => {
+    onInterimRef.current = onInterimTranscript;
+  }, [onInterimTranscript]);
+
+  // Initialize recognition instance (only recreated when selectedLanguage changes)
   useEffect(() => {
     if (!isSupported) {
-      setError('Voice input is not supported in this browser.');
       return;
     }
 
@@ -100,15 +110,15 @@ export function useSpeechRecognition(onTranscript, onInterimTranscript) {
 
       if (final) {
         finalTranscriptRef.current = final;
-        if (onTranscript) {
-          onTranscript(final);
+        if (onTranscriptRef.current) {
+          onTranscriptRef.current(final);
         }
       }
 
       if (interim) {
         setInterimTranscript(interim);
-        if (onInterimTranscript) {
-          onInterimTranscript(interim);
+        if (onInterimRef.current) {
+          onInterimRef.current(interim);
         }
       }
     };
@@ -154,12 +164,12 @@ export function useSpeechRecognition(onTranscript, onInterimTranscript) {
       if (recognitionRef.current) {
         try {
           recognitionRef.current.stop();
-        } catch (e) {
+        } catch {
           // Ignore errors during cleanup
         }
       }
     };
-  }, [selectedLanguage, onTranscript, onInterimTranscript]);
+  }, [selectedLanguage]);
 
   // Start listening
   const startListening = useCallback(() => {

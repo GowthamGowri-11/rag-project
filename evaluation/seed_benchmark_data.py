@@ -8,8 +8,8 @@ if ai_service_dir not in sys.path:
     sys.path.insert(0, ai_service_dir)
 
 from config import config
-from ingestion.chunking.strategies import DocumentChunk
 from ingestion import BGEM3EmbeddingService
+from ingestion.chunking.strategies import DocumentChunk
 from vector_store import QdrantKnowledgeStore
 
 

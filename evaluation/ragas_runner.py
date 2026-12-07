@@ -3,6 +3,7 @@ import os
 import sys
 import time
 import types
+
 import numpy as np
 
 # Ensure vertexai compatibility shim for ragas
@@ -19,8 +20,8 @@ ai_service_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '
 if ai_service_dir not in sys.path:
     sys.path.insert(0, ai_service_dir)
 
+from app import app
 from config import config
-from app import app, dynamic_domains_registry
 
 
 def run_ragas_evaluation():
@@ -28,13 +29,13 @@ def run_ragas_evaluation():
     print("PHASE 8: REAL RAGAS BENCHMARK EVALUATION (GEMINI + BGE-M3)")
     print("=" * 70)
 
-    from google import genai
-    from ragas.llms import llm_factory
-    from ragas.embeddings import LangchainEmbeddingsWrapper
-    from langchain_core.embeddings import Embeddings
     from datasets import Dataset
-    from ragas import evaluate, RunConfig
-    from ragas.metrics import faithfulness, answer_relevancy, context_precision, context_recall
+    from google import genai
+    from langchain_core.embeddings import Embeddings
+    from ragas import RunConfig, evaluate
+    from ragas.embeddings import LangchainEmbeddingsWrapper
+    from ragas.llms import llm_factory
+    from ragas.metrics import answer_relevancy, context_precision, context_recall, faithfulness
 
     # 1. Initialize Ragas LLM and Embeddings
     eval_model = "gemini-3.5-flash-lite"
@@ -63,7 +64,7 @@ def run_ragas_evaluation():
 
     # 10 test items covering key query types
     test_items = [
-        q for q in all_queries 
+        q for q in all_queries
         if q.get("relevant_chunk_ids") and q.get("query_type") in [
             "direct_factual", "conceptual", "exact_identifier", "comparison", "paraphrase"
         ]
@@ -94,7 +95,6 @@ def run_ragas_evaluation():
 
         answer = data.get("answer", "")
         # Extract candidate text passages
-        sources = data.get("sources", [])
         from retrieval import DenseRetriever
         from vector_store import QdrantKnowledgeStore
         vs = QdrantKnowledgeStore(url=config.QDRANT_URL, api_key=config.QDRANT_API_KEY, collection_name=config.QDRANT_COLLECTION)

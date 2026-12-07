@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+
 import numpy as np
 
 # Ensure ai-service is in sys.path
@@ -10,9 +11,8 @@ if ai_service_dir not in sys.path:
 
 from config import config
 from ingestion import BGEM3EmbeddingService
-from vector_store import QdrantKnowledgeStore
-from ingestion.loaders.base import DocumentRepresentation
 from ingestion.chunking.strategies import DocumentChunk
+from vector_store import QdrantKnowledgeStore
 
 
 class TestRealBGEM3(unittest.TestCase):
@@ -44,7 +44,7 @@ class TestRealBGEM3(unittest.TestCase):
             "CRITICAL FAIL: Native FlagEmbedding._model instance is None."
         )
         model_class_name = self.embedding_service._model.__class__.__name__
-        print(f"BGE MODEL: PASS")
+        print("BGE MODEL: PASS")
         print(f"MODEL ID: {self.embedding_service.model_name}")
         print(f"LOADER CLASS: {model_class_name}")
         self.assertTrue(
@@ -61,7 +61,7 @@ class TestRealBGEM3(unittest.TestCase):
 
         dim = len(vec)
         print(f"DENSE DIMENSION: {dim}")
-        print(f"EMBEDDING GENERATED: YES")
+        print("EMBEDDING GENERATED: YES")
         self.assertEqual(dim, 1024, f"BGE-M3 dense dimension must be 1024, got {dim}")
 
         # Check non-zero, float values

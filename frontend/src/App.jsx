@@ -1,16 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
-  ShieldCheck, 
   MessageSquare, 
   Layers, 
-  Database, 
   RefreshCw, 
   Plus, 
-  Compass, 
-  Server,
-  Activity,
-  ChevronDown,
-  X
+  Compass
 } from 'lucide-react';
 import LandingPage from './components/LandingPage';
 import ChatInterface from './components/ChatInterface';
@@ -23,8 +17,8 @@ export default function App() {
   const [domains, setDomains] = useState([]);
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [showStatusDrawer, setShowStatusDrawer] = useState(false);
   const [prefilledPrompt, setPrefilledPrompt] = useState('');
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const loadData = async () => {
     try {
@@ -43,33 +37,27 @@ export default function App() {
     }
   };
 
-  const drawerRef = useRef(null);
-
   useEffect(() => {
     loadData();
     const interval = setInterval(loadData, 20000);
     return () => clearInterval(interval);
   }, []);
 
-  useEffect(() => {
-    function handleClickOutside(event) {
-      if (drawerRef.current && !drawerRef.current.contains(event.target)) {
-        if (!event.target.closest('.status-summary-pill')) {
-          setShowStatusDrawer(false);
-        }
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
+    const startedAt = Date.now();
+    try {
+      await loadData();
+    } finally {
+      // Keep spin visible briefly so the click always feels responsive
+      const elapsed = Date.now() - startedAt;
+      const minSpinMs = 700;
+      if (elapsed < minSpinMs) {
+        await new Promise((resolve) => setTimeout(resolve, minSpinMs - elapsed));
       }
+      setIsRefreshing(false);
     }
-    if (showStatusDrawer) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [showStatusDrawer]);
-
-  const isGatewayOnline = !!health?.gateway;
-  const isAiServiceOnline = health?.ai_service?.status === 'HEALTHY';
-  const isQdrantReady = !!health?.ai_service?.qdrant?.is_connected;
+  };
 
   const handleNewChat = () => {
     setPrefilledPrompt('');
@@ -112,24 +100,22 @@ export default function App() {
           </button>
         </nav>
 
-        {/* Right: Live Telemetry & Actions */}
+        {/* Right: Refresh + New Query only */}
         <div className="nav-actions">
-          {/* Micro Status Summary Pill */}
-          <div 
-            className="status-summary-pill"
-            onClick={() => setShowStatusDrawer(!showStatusDrawer)}
-            title="Click to view backend service status"
+          <button
+            type="button"
+            className={`btn-icon-subtle nav-refresh-btn ${isRefreshing ? 'is-refreshing' : ''}`}
+            onClick={handleRefresh}
+            disabled={isRefreshing}
+            title="Refresh health & knowledge data"
+            aria-label="Refresh"
           >
-            <span 
-              className={`status-dot ${isAiServiceOnline ? 'online' : (isGatewayOnline ? 'degraded' : 'offline')}`} 
-            />
-            <span>
-              {isAiServiceOnline ? 'Services Ready' : (isGatewayOnline ? 'Gateway Port 5000' : 'Offline')}
+            <span className={`nav-refresh-icon ${isRefreshing ? 'spin' : ''}`} aria-hidden="true">
+              <RefreshCw size={13} />
             </span>
-            <ChevronDown size={12} />
-          </div>
+            <span>Refresh</span>
+          </button>
 
-          {/* Quick Action: New Chat */}
           <button
             className="btn-atlyx-primary"
             style={{ padding: '6px 14px', fontSize: '0.8125rem' }}
@@ -139,104 +125,6 @@ export default function App() {
             <span>New Query</span>
           </button>
         </div>
-
-        {/* Service Status Drawer Dropdown */}
-        {showStatusDrawer && (
-          <div className="service-status-drawer" ref={drawerRef}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border-default)', paddingBottom: '8px' }}>
-              <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                System Status
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <button
-                  onClick={loadData}
-                  className="btn-icon-subtle"
-                  style={{ padding: '3px 8px', fontSize: '0.72rem' }}
-                  title="Refresh Health"
-                >
-                  <RefreshCw size={11} />
-                  <span>Refresh</span>
-                </button>
-                <button
-                  onClick={() => setShowStatusDrawer(false)}
-                  className="btn-icon-subtle"
-                  style={{ 
-                    padding: '4px', 
-                    borderRadius: 'var(--radius-full)', 
-                    color: 'var(--text-secondary)',
-                    lineHeight: 1
-                  }}
-                  title="Close Status Drawer"
-                  aria-label="Close"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-            </div>
-
-            <div className="service-drawer-row">
-              <span style={{ color: 'var(--text-secondary)' }}>Express Gateway</span>
-              <span style={{ 
-                color: isGatewayOnline ? 'var(--success)' : 'var(--danger)', 
-                fontFamily: 'var(--font-mono)', 
-                fontSize: '0.75rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px'
-              }}>
-                <span className={`status-dot ${isGatewayOnline ? 'online' : 'offline'}`} />
-                {isGatewayOnline ? 'Port 5000 (Active)' : 'Disconnected'}
-              </span>
-            </div>
-
-            <div className="service-drawer-row">
-              <span style={{ color: 'var(--text-secondary)' }}>Python AI Engine</span>
-              <span style={{ 
-                color: isAiServiceOnline ? 'var(--success)' : 'var(--warning)', 
-                fontFamily: 'var(--font-mono)', 
-                fontSize: '0.75rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px'
-              }}>
-                <span className={`status-dot ${isAiServiceOnline ? 'online' : 'degraded'}`} />
-                {isAiServiceOnline ? 'Port 8000 (Healthy)' : 'Offline / Standby'}
-              </span>
-            </div>
-
-            <div className="service-drawer-row">
-              <span style={{ color: 'var(--text-secondary)' }}>Qdrant Cloud Store</span>
-              <span style={{ 
-                color: isQdrantReady ? 'var(--success)' : 'var(--text-muted)', 
-                fontFamily: 'var(--font-mono)', 
-                fontSize: '0.75rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px'
-              }}>
-                <span className={`status-dot ${isQdrantReady ? 'online' : 'offline'}`} />
-                {isQdrantReady ? 'Connected' : 'Pending Engine'}
-              </span>
-            </div>
-
-            {!isAiServiceOnline && (
-              <div style={{
-                marginTop: '4px',
-                padding: '8px 10px',
-                borderRadius: 'var(--radius-sm)',
-                backgroundColor: 'var(--bg-subtle)',
-                fontSize: '0.72rem',
-                color: 'var(--text-muted)',
-                lineHeight: 1.5
-              }}>
-                To enable live embeddings & reranking, launch the AI service:
-                <code style={{ display: 'block', marginTop: '4px', color: 'var(--atlyx-accent)', fontFamily: 'var(--font-mono)' }}>
-                  python ai-service/app.py
-                </code>
-              </div>
-            )}
-          </div>
-        )}
       </header>
 
       {/* Main View Area */}
@@ -255,6 +143,7 @@ export default function App() {
           <ChatInterface
             domains={domains}
             initialPrompt={prefilledPrompt}
+            health={health}
           />
         </div>
 

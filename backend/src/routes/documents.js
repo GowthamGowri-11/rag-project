@@ -20,6 +20,11 @@ router.post('/upload', upload.single('file'), async (req, res, next) => {
     const ingestionResult = await aiClient.ingestDocument(buffer, originalName, mimeType, domain);
     res.status(201).json(ingestionResult);
   } catch (err) {
+    if (err.message.includes('fetch failed') || err.message.includes('ECONNREFUSED') || err.name === 'TimeoutError') {
+      return res.status(503).json({
+        error: 'AI Service is offline or still loading models. Please wait for port 8000 and retry.'
+      });
+    }
     next(err);
   }
 });

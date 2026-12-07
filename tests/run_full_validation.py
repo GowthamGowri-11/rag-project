@@ -12,7 +12,6 @@ for p in [tests_dir, root_dir, ai_service_dir]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from config import config
 
 
 class MasterValidationSuite:
@@ -79,7 +78,7 @@ class MasterValidationSuite:
 
         # 4. Ingestion test
         try:
-            from ingestion import load_document, DocumentAnalyzer, AdaptiveChunkingSelector
+            from ingestion import AdaptiveChunkingSelector, DocumentAnalyzer, load_document
             doc = load_document(b"# Test Doc\nText content", "test.md", "rag")
             profile = DocumentAnalyzer().analyze(doc)
             strat, chunks, _ = AdaptiveChunkingSelector().chunk_document(doc, profile)
@@ -257,7 +256,7 @@ class MasterValidationSuite:
 
         # 19. Full E2E tests
         try:
-            suite = unittest.TestLoader().loadTestsFromName("ai-service.tests.test_api_e2e")
+            suite = unittest.TestLoader().loadTestsFromName("test_api_e2e")
             runner = unittest.TextTestRunner(stream=open(os.devnull, 'w'))
             res = runner.run(suite)
             if res.wasSuccessful():
